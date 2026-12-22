@@ -6,6 +6,7 @@ import { formatClockTime } from '../lib/format';
 interface ToolsViewProps {
   repos: GitHubRepo[];
   activeUsername: string;
+  activeRepo: GitHubRepo | null;
   rateLimit: RateLimitInfo | null;
   onCopyText: (text: string, label: string) => void;
   onNotify: (text: string, tone?: 'neutral' | 'success' | 'error') => void;
@@ -29,12 +30,15 @@ function downloadTextFile(filename: string, content: string) {
 export function ToolsView({
   repos,
   activeUsername,
+  activeRepo,
   rateLimit,
   onCopyText,
   onNotify,
 }: ToolsViewProps) {
   const [tab, setTab] = useState<ToolTab>('readme');
-  const [selectedRepoId, setSelectedRepoId] = useState<string>('');
+  const [selectedRepoId, setSelectedRepoId] = useState<string>(
+    activeRepo ? String(activeRepo.id) : '',
+  );
 
   // README generator state
   const [readmeTitle, setReadmeTitle] = useState('');
@@ -55,7 +59,9 @@ export function ToolsView({
   const [releaseTag, setReleaseTag] = useState('v1.0.0');
 
   // API inspector state
-  const [inspectPath, setInspectPath] = useState(`/users/${activeUsername}`);
+  const [inspectPath, setInspectPath] = useState(
+    activeRepo ? `/repos/${activeRepo.full_name}` : `/users/${activeUsername}`,
+  );
   const [inspectResult, setInspectResult] = useState<string>('');
   const [inspectStatus, setInspectStatus] = useState<number | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
@@ -63,8 +69,12 @@ export function ToolsView({
   const [rateLoading, setRateLoading] = useState(false);
 
   const selectedRepo = useMemo(
-    () => repos.find((r) => String(r.id) === selectedRepoId) || repos[0] || null,
-    [repos, selectedRepoId],
+    () =>
+      repos.find((r) => String(r.id) === selectedRepoId) ||
+      activeRepo ||
+      repos[0] ||
+      null,
+    [repos, selectedRepoId, activeRepo],
   );
 
   useEffect(() => {
@@ -78,8 +88,8 @@ export function ToolsView({
   }, [selectedRepo]);
 
   useEffect(() => {
-    setInspectPath(`/users/${activeUsername}`);
-  }, [activeUsername]);
+    setInspectPath(activeRepo ? `/repos/${activeRepo.full_name}` : `/users/${activeUsername}`);
+  }, [activeRepo, activeUsername]);
 
   useEffect(() => {
     setLiveRate(rateLimit);
@@ -687,12 +697,22 @@ export function ToolsView({
             </form>
 
             <div className="flex flex-wrap gap-2 text-xs">
-              {[
-                `/users/${activeUsername}`,
-                `/users/${activeUsername}/repos`,
-                `/users/${activeUsername}/events/public`,
-                '/rate_limit',
-              ].map((preset) => (
+              {(activeRepo
+                ? [
+                    `/repos/${activeRepo.full_name}`,
+                    `/repos/${activeRepo.full_name}/languages`,
+                    `/repos/${activeRepo.full_name}/commits`,
+                    `/repos/${activeRepo.full_name}/branches`,
+                    `/repos/${activeRepo.full_name}/releases`,
+                    '/rate_limit',
+                  ]
+                : [
+                    `/users/${activeUsername}`,
+                    `/users/${activeUsername}/repos`,
+                    `/users/${activeUsername}/events/public`,
+                    '/rate_limit',
+                  ]
+              ).map((preset) => (
                 <button
                   key={preset}
                   type="button"

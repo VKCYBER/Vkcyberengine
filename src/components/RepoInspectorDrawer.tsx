@@ -7,6 +7,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  FetchMode,
   GitHubCommit,
   GitHubRepo,
   RepoCustomMeta,
@@ -18,13 +19,17 @@ import {
   formatRepoSize,
   safeExternalUrl,
 } from '../lib/format';
+import { fetchGitHubJson } from '../lib/githubClient';
 
 interface RepoInspectorDrawerProps {
   repo: GitHubRepo | null;
   meta: RepoCustomMeta;
   deployDomainTemplate: string;
+  fetchMode: FetchMode;
+  activeRepoSlug: string;
   isOAuthConnected: boolean;
   onClose: () => void;
+  onSetActiveRepo: (slug: string) => void;
   onSaveMeta: (fullName: string, next: RepoCustomMeta) => void;
   onCopyText: (text: string, label: string) => void;
   onRepoUpdated: (repo: GitHubRepo) => void;
@@ -35,8 +40,11 @@ export function RepoInspectorDrawer({
   repo,
   meta,
   deployDomainTemplate,
+  fetchMode,
+  activeRepoSlug,
   isOAuthConnected,
   onClose,
+  onSetActiveRepo,
   onSaveMeta,
   onCopyText,
   onRepoUpdated,
@@ -81,12 +89,14 @@ export function RepoInspectorDrawer({
     if (!repo) return;
     if (tab === 'commits' && commits.length === 0) {
       setLoadingTab(true);
-      fetch(`/api/github/repo/${encodeURIComponent(repo.owner.login)}/${encodeURIComponent(repo.name)}/commits`, {
-        credentials: 'include',
+      fetchGitHubJson<GitHubCommit[]>({
+        directPath: `/repos/${encodeURIComponent(repo.owner.login)}/${encodeURIComponent(repo.name)}/commits?per_page=15`,
+        proxyPath: `/api/github/repo/${encodeURIComponent(repo.owner.login)}/${encodeURIComponent(repo.name)}/commits?per_page=15`,
+        mode: fetchMode,
+        isOAuthConnected,
       })
-        .then((r) => r.json())
-        .then((body) => {
-          if (Array.isArray(body.data)) setCommits(body.data);
+        .then((res) => {
+          if (res.ok && Array.isArray(res.data)) setCommits(res.data);
         })
         .catch(() => {
           onNotify('Unable to load commits right now.', 'error');
@@ -95,19 +105,22 @@ export function RepoInspectorDrawer({
     }
     if (tab === 'readme' && readme === null) {
       setLoadingTab(true);
-      fetch(`/api/github/repo/${encodeURIComponent(repo.owner.login)}/${encodeURIComponent(repo.name)}/readme`, {
-        credentials: 'include',
+      fetchGitHubJson<string>({
+        directPath: `/repos/${encodeURIComponent(repo.owner.login)}/${encodeURIComponent(repo.name)}/readme`,
+        proxyPath: `/api/github/repo/${encodeURIComponent(repo.owner.login)}/${encodeURIComponent(repo.name)}/readme`,
+        mode: fetchMode,
+        isOAuthConnected,
+        accept: 'application/vnd.github.raw+json',
       })
-        .then((r) => r.json())
-        .then((body) => {
-          setReadme(typeof body.content === 'string' ? body.content : '');
+        .then((res) => {
+          setReadme(res.ok && typeof res.data === 'string' ? res.data : '');
         })
         .catch(() => {
           setReadme('');
         })
         .finally(() => setLoadingTab(false));
     }
-  }, [tab, repo, commits.length, readme, onNotify]);
+  }, [tab, repo, commits.length, readme, fetchMode, isOAuthConnected, onNotify]);
 
   if (!repo) return null;
 
@@ -246,12 +259,26 @@ export function RepoInspectorDrawer({
               </p>
 
               <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSetActiveRepo(repo.full_name);
+                    onClose();
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium transition-colors ${
+                    activeRepoSlug === repo.full_name
+                      ? 'bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200'
+                      : 'bg-blue-600 text-white hover:bg-blue-500'
+                  }`}
+                >
+                  {activeRepoSlug === repo.full_name ? 'Active workspace' : 'Set as active repo'}
+                </button>
                 {githubHref && (
                   <a
                     href={githubHref}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white dark:bg-blue-600 text-xs font-medium hover:bg-slate-800 dark:hover:bg-blue-500 transition-colors"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white dark:bg-slate-800 text-xs font-medium hover:bg-slate-800 dark:hover:bg-slate-700 transition-colors"
                   >
                     Open on GitHub
                     <ArrowUpRight className="h-3.5 w-3.5" />

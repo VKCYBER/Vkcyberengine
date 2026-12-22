@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Copy, Download, Upload } from 'lucide-react';
 import type {
+  FetchMode,
   NavSection,
   RepoBlueprint,
   RepoCustomMeta,
@@ -18,6 +19,7 @@ interface SettingsViewProps {
   repoMeta: Record<string, RepoCustomMeta>;
   blueprints: RepoBlueprint[];
   onUpdateSettings: (patch: Partial<VKcyberSettings>) => void;
+  onSubmitTarget: (rawInput: string) => void;
   onConnectOAuth: () => void;
   onDisconnectOAuth: () => void;
   onClearCache: () => void;
@@ -40,6 +42,7 @@ export function SettingsView({
   repoMeta,
   blueprints,
   onUpdateSettings,
+  onSubmitTarget,
   onConnectOAuth,
   onDisconnectOAuth,
   onClearCache,
@@ -48,22 +51,26 @@ export function SettingsView({
   onCopyText,
   onNotify,
 }: SettingsViewProps) {
-  const [usernameDraft, setUsernameDraft] = useState(settings.githubUsername);
+  const [targetDraft, setTargetDraft] = useState(
+    settings.activeRepoSlug || settings.githubUsername,
+  );
   const [confirmReset, setConfirmReset] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setTargetDraft(settings.activeRepoSlug || settings.githubUsername);
+  }, [settings.activeRepoSlug, settings.githubUsername]);
 
   const callbackUrl =
     typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : '';
 
-  const handleSaveUsername = (e: React.FormEvent) => {
+  const handleSaveTarget = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = usernameDraft.trim().replace(/^@/, '');
-    if (!/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/.test(cleaned)) {
-      onNotify('Enter a valid GitHub username.', 'error');
+    if (!targetDraft.trim()) {
+      onNotify('Enter a GitHub repository URL, owner/repo, or username.', 'error');
       return;
     }
-    onUpdateSettings({ githubUsername: cleaned });
-    onNotify(`Switched active GitHub account to @${cleaned}.`, 'success');
+    onSubmitTarget(targetDraft.trim());
   };
 
   const handleExportJson = () => {
@@ -91,8 +98,8 @@ export function SettingsView({
         blueprints?: RepoBlueprint[];
       };
       onImportWorkspace(parsed);
-      if (parsed.settings?.githubUsername) {
-        setUsernameDraft(parsed.settings.githubUsername);
+      if (parsed.settings?.activeRepoSlug || parsed.settings?.githubUsername) {
+        setTargetDraft(parsed.settings.activeRepoSlug || parsed.settings.githubUsername || '');
       }
       onNotify('Workspace configuration imported.', 'success');
     } catch {
@@ -109,7 +116,7 @@ export function SettingsView({
           Settings
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Configure your GitHub account connection, appearance, live analytics sync, and local workspace data.
+          Configure your GitHub repository or account source, fetch mode, appearance, and workspace data.
         </p>
       </div>
 
@@ -120,31 +127,61 @@ export function SettingsView({
             GitHub Connection
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Browse any public GitHub account immediately, or connect OAuth for private repositories and direct repo creation.
+            Load a repository via URL (https://github.com/owner/repo), slug (owner/repo), or username, or connect OAuth for private access.
           </p>
         </div>
 
-        <form onSubmit={handleSaveUsername} className="space-y-2">
-          <label htmlFor="settings-username" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-            Active public GitHub username
+        <form onSubmit={handleSaveTarget} className="space-y-2">
+          <label htmlFor="settings-target" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+            Active repository or GitHub username
           </label>
           <div className="flex flex-col sm:flex-row gap-2">
             <input
-              id="settings-username"
+              id="settings-target"
               type="text"
-              value={usernameDraft}
-              onChange={(e) => setUsernameDraft(e.target.value)}
-              placeholder="e.g. torvalds"
+              value={targetDraft}
+              onChange={(e) => setTargetDraft(e.target.value)}
+              placeholder="e.g. vercel/next.js or https://github.com/owner/repo"
               className="h-10 flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
             />
             <button
               type="submit"
               className="h-10 px-4 rounded-lg bg-slate-900 text-white dark:bg-blue-600 text-sm font-medium hover:bg-slate-800 dark:hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
             >
-              Switch account
+              Load target
             </button>
           </div>
         </form>
+
+        <div className="space-y-2">
+          <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+            Public GitHub fetch mode
+          </span>
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 w-fit">
+            {(
+              [
+                { id: 'direct', label: 'Direct browser' },
+                { id: 'proxy', label: 'Server proxy' },
+              ] as Array<{ id: FetchMode; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onUpdateSettings({ fetchMode: opt.id })}
+                className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  settings.fetchMode === opt.id
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Direct mode fetches api.github.com straight from your browser using your own rate quota; falls back to the server proxy automatically if blocked. OAuth sessions always route through the server.
+          </p>
+        </div>
 
         <div className="border-t border-slate-200 dark:border-slate-800 pt-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">

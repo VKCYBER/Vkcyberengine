@@ -9,6 +9,9 @@ export const DEFAULT_SETTINGS: VKcyberSettings = {
   density: 'comfortable',
   defaultView: 'dashboard',
   githubUsername: 'octocat',
+  activeRepoSlug: '',
+  savedRepos: [],
+  fetchMode: 'direct',
   autoRefreshSec: 60,
   defaultBranch: 'main',
   defaultVisibility: 'public',
@@ -24,6 +27,11 @@ export function loadSettings(): VKcyberSettings {
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      activeRepoSlug: typeof parsed.activeRepoSlug === 'string' ? parsed.activeRepoSlug : '',
+      savedRepos: Array.isArray(parsed.savedRepos)
+        ? parsed.savedRepos.filter((s): s is string => typeof s === 'string').slice(0, 12)
+        : [],
+      fetchMode: parsed.fetchMode === 'proxy' ? 'proxy' : 'direct',
       theme:
         parsed.theme === 'light' || parsed.theme === 'dark' || parsed.theme === 'system'
           ? parsed.theme

@@ -2,7 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Menu, Moon, Plus, Sun, X } from 'lucide-react';
 import type {
   AuthStatus,
+  GitHubBranch,
+  GitHubCommit,
+  GitHubContributor,
   GitHubEvent,
+  GitHubRelease,
   GitHubRepo,
   GitHubUser,
   NavSection,
@@ -22,6 +26,7 @@ import {
   saveRepoMeta,
   saveSettings,
 } from './lib/storage';
+import { fetchGitHubJson, parseGitHubTarget } from './lib/githubClient';
 import { Sidebar } from './components/Sidebar';
 import { DashboardView } from './components/DashboardView';
 import { RepositoriesView } from './components/RepositoriesView';
@@ -59,10 +64,21 @@ export default function App() {
   });
   const [oauthConnecting, setOauthConnecting] = useState(false);
 
+  // Account-level state
   const [profile, setProfile] = useState<GitHubUser | null>(null);
   const [repos, setRepos] = useState<GitHubRepo[]>([]);
   const [events, setEvents] = useState<GitHubEvent[]>([]);
+
+  // Active Repository Mode state
+  const [activeRepo, setActiveRepo] = useState<GitHubRepo | null>(null);
+  const [repoLanguages, setRepoLanguages] = useState<Record<string, number>>({});
+  const [repoCommits, setRepoCommits] = useState<GitHubCommit[]>([]);
+  const [repoBranches, setRepoBranches] = useState<GitHubBranch[]>([]);
+  const [repoReleases, setRepoReleases] = useState<GitHubRelease[]>([]);
+  const [repoContributors, setRepoContributors] = useState<GitHubContributor[]>([]);
+
   const [rateLimit, setRateLimit] = useState<RateLimitInfo | null>(null);
+  const [fetchSource, setFetchSource] = useState<'direct' | 'proxy' | null>(null);
   const [loadingData, setLoadingData] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
@@ -77,9 +93,10 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
 
   const isDark = settings.theme === 'dark' || (settings.theme === 'system' && systemDark);
-  const activeUsername = authStatus.connected && authStatus.user
-    ? authStatus.user.login
-    : settings.githubUsername;
+  const activeUsername =
+    authStatus.connected && authStatus.user && !settings.activeRepoSlug
+      ? authStatus.user.login
+      : settings.githubUsername;
 
   const notify = useCallback((text: string, tone: ToastMessage['tone'] = 'neutral') => {
     setToast({ id: crypto.randomUUID(), text, tone });
@@ -175,9 +192,12 @@ export default function App() {
     };
   }, [fetchAuthStatus, notify]);
 
-  const loadGitHubData = useCallback(
-    async (username: string, opts: { bypassCache?: boolean; silent?: boolean } = {}) => {
-      const qs = opts.bypassCache ? '?refresh=1' : '';
+  const loadWorkspaceData = useCallback(
+    async (
+      targetUsername: string,
+      targetRepoSlug: string,
+      opts: { bypassCache?: boolean; silent?: boolean } = {},
+    ) => {
       if (opts.silent) {
         setRefreshing(true);
       } else {
@@ -185,41 +205,153 @@ export default function App() {
       }
       setDataError(null);
 
+      const mode = settings.fetchMode;
+      const isOAuth = authStatus.connected;
+
       try {
-        const useAuthRepos = authStatus.connected && authStatus.user?.login === username;
-        const [profileResp, reposResp, eventsResp] = await Promise.all([
-          fetch(`/api/github/profile/${encodeURIComponent(username)}${qs}`, { credentials: 'include' }),
-          fetch(
-            useAuthRepos
-              ? `/api/github/me/repos${qs}`
-              : `/api/github/repos/${encodeURIComponent(username)}${qs}`,
-            { credentials: 'include' },
-          ),
-          fetch(`/api/github/events/${encodeURIComponent(username)}${qs}`, { credentials: 'include' }),
-        ]);
+        if (targetRepoSlug && targetRepoSlug.includes('/')) {
+          const [owner, repoName] = targetRepoSlug.split('/');
+          const encOwner = encodeURIComponent(owner);
+          const encRepo = encodeURIComponent(repoName);
 
-        const [profileJson, reposJson, eventsJson] = await Promise.all([
-          profileResp.json(),
-          reposResp.json(),
-          eventsResp.json(),
-        ]);
+          const [repoRes, langRes, commitsRes, branchRes, relRes, contribRes, profileRes, reposRes] =
+            await Promise.all([
+              fetchGitHubJson<GitHubRepo>({
+                directPath: `/repos/${encOwner}/${encRepo}`,
+                proxyPath: `/api/github/repo/${encOwner}/${encRepo}`,
+                mode,
+                isOAuthConnected: isOAuth,
+                bypassCache: opts.bypassCache,
+              }),
+              fetchGitHubJson<Record<string, number>>({
+                directPath: `/repos/${encOwner}/${encRepo}/languages`,
+                proxyPath: `/api/github/repo/${encOwner}/${encRepo}/languages`,
+                mode,
+                isOAuthConnected: isOAuth,
+                bypassCache: opts.bypassCache,
+              }),
+              fetchGitHubJson<GitHubCommit[]>({
+                directPath: `/repos/${encOwner}/${encRepo}/commits?per_page=30`,
+                proxyPath: `/api/github/repo/${encOwner}/${encRepo}/commits?per_page=30`,
+                mode,
+                isOAuthConnected: isOAuth,
+                bypassCache: opts.bypassCache,
+              }),
+              fetchGitHubJson<GitHubBranch[]>({
+                directPath: `/repos/${encOwner}/${encRepo}/branches?per_page=30`,
+                proxyPath: `/api/github/repo/${encOwner}/${encRepo}/branches`,
+                mode,
+                isOAuthConnected: isOAuth,
+                bypassCache: opts.bypassCache,
+              }),
+              fetchGitHubJson<GitHubRelease[]>({
+                directPath: `/repos/${encOwner}/${encRepo}/releases?per_page=10`,
+                proxyPath: `/api/github/repo/${encOwner}/${encRepo}/releases`,
+                mode,
+                isOAuthConnected: isOAuth,
+                bypassCache: opts.bypassCache,
+              }),
+              fetchGitHubJson<GitHubContributor[]>({
+                directPath: `/repos/${encOwner}/${encRepo}/contributors?per_page=12`,
+                proxyPath: `/api/github/repo/${encOwner}/${encRepo}/contributors`,
+                mode,
+                isOAuthConnected: isOAuth,
+                bypassCache: opts.bypassCache,
+              }),
+              fetchGitHubJson<GitHubUser>({
+                directPath: `/users/${encOwner}`,
+                proxyPath: `/api/github/profile/${encOwner}`,
+                mode,
+                isOAuthConnected: isOAuth,
+                bypassCache: opts.bypassCache,
+              }),
+              fetchGitHubJson<GitHubRepo[]>({
+                directPath: `/users/${encOwner}/repos?per_page=100&sort=updated`,
+                proxyPath: `/api/github/repos/${encOwner}`,
+                mode,
+                isOAuthConnected: isOAuth,
+                bypassCache: opts.bypassCache,
+              }),
+            ]);
 
-        if (profileResp.status === 404) {
-          throw new Error(`GitHub user "@${username}" was not found.`);
+          if (repoRes.status === 404) {
+            throw new Error(`Repository "${targetRepoSlug}" was not found or is private.`);
+          }
+          if (repoRes.status === 403) {
+            throw new Error(
+              'GitHub API rate limit reached. Switch fetch mode in Settings or connect GitHub OAuth for a 5,000 req/hr quota.',
+            );
+          }
+          if (!repoRes.ok || !repoRes.data) {
+            throw new Error(`Unable to load repository "${targetRepoSlug}".`);
+          }
+
+          setActiveRepo(repoRes.data);
+          setRepoLanguages(langRes.ok && langRes.data ? langRes.data : {});
+          setRepoCommits(commitsRes.ok && Array.isArray(commitsRes.data) ? commitsRes.data : []);
+          setRepoBranches(branchRes.ok && Array.isArray(branchRes.data) ? branchRes.data : []);
+          setRepoReleases(relRes.ok && Array.isArray(relRes.data) ? relRes.data : []);
+          setRepoContributors(contribRes.ok && Array.isArray(contribRes.data) ? contribRes.data : []);
+          if (profileRes.ok && profileRes.data) setProfile(profileRes.data);
+          if (reposRes.ok && Array.isArray(reposRes.data)) setRepos(reposRes.data);
+          setFetchSource(repoRes.source);
+          if (repoRes.rateLimit) setRateLimit(repoRes.rateLimit);
+          setLastSynced(new Date());
+          return;
         }
-        if (profileResp.status === 403 || reposResp.status === 403) {
+
+        // Account mode
+        setActiveRepo(null);
+        setRepoLanguages({});
+        setRepoCommits([]);
+        setRepoBranches([]);
+        setRepoReleases([]);
+        setRepoContributors([]);
+
+        const encUser = encodeURIComponent(targetUsername);
+        const useAuthRepos = isOAuth && authStatus.user?.login === targetUsername;
+
+        const [profileRes, reposRes, eventsRes] = await Promise.all([
+          fetchGitHubJson<GitHubUser>({
+            directPath: `/users/${encUser}`,
+            proxyPath: `/api/github/profile/${encUser}`,
+            mode,
+            isOAuthConnected: isOAuth,
+            bypassCache: opts.bypassCache,
+          }),
+          fetchGitHubJson<GitHubRepo[]>({
+            directPath: `/users/${encUser}/repos?per_page=100&sort=updated&type=owner`,
+            proxyPath: useAuthRepos ? `/api/github/me/repos` : `/api/github/repos/${encUser}`,
+            mode,
+            isOAuthConnected: isOAuth,
+            bypassCache: opts.bypassCache,
+          }),
+          fetchGitHubJson<GitHubEvent[]>({
+            directPath: `/users/${encUser}/events/public?per_page=100`,
+            proxyPath: `/api/github/events/${encUser}`,
+            mode,
+            isOAuthConnected: isOAuth,
+            bypassCache: opts.bypassCache,
+          }),
+        ]);
+
+        if (profileRes.status === 404) {
+          throw new Error(`GitHub user "@${targetUsername}" was not found.`);
+        }
+        if (profileRes.status === 403 || reposRes.status === 403) {
           throw new Error(
-            'GitHub API rate limit reached. Connect GitHub OAuth for a 5,000 req/hr quota or wait for the reset window.',
+            'GitHub API rate limit reached. Switch fetch mode in Settings or connect GitHub OAuth for a 5,000 req/hr quota.',
           );
         }
-        if (!profileResp.ok) {
-          throw new Error(profileJson.error || 'Failed to load GitHub profile.');
+        if (!profileRes.ok || !profileRes.data) {
+          throw new Error('Failed to load GitHub profile.');
         }
 
-        setProfile(profileJson.data as GitHubUser);
-        setRepos(Array.isArray(reposJson.data) ? (reposJson.data as GitHubRepo[]) : []);
-        setEvents(Array.isArray(eventsJson.data) ? (eventsJson.data as GitHubEvent[]) : []);
-        const rl = (reposJson.rateLimit || profileJson.rateLimit) as RateLimitInfo | undefined;
+        setProfile(profileRes.data);
+        setRepos(reposRes.ok && Array.isArray(reposRes.data) ? reposRes.data : []);
+        setEvents(eventsRes.ok && Array.isArray(eventsRes.data) ? eventsRes.data : []);
+        setFetchSource(profileRes.source);
+        const rl = reposRes.rateLimit || profileRes.rateLimit;
         if (rl) setRateLimit(rl);
         setLastSynced(new Date());
       } catch (err) {
@@ -229,24 +361,70 @@ export default function App() {
         setRefreshing(false);
       }
     },
-    [authStatus.connected, authStatus.user?.login],
+    [authStatus.connected, authStatus.user?.login, settings.fetchMode],
   );
 
-  // Initial & username-change fetch
+  // Initial & target change fetch
   useEffect(() => {
-    loadGitHubData(activeUsername);
-  }, [activeUsername, loadGitHubData]);
+    loadWorkspaceData(activeUsername, settings.activeRepoSlug);
+  }, [activeUsername, settings.activeRepoSlug, loadWorkspaceData]);
 
   // Real-time auto-refresh polling
   useEffect(() => {
     if (!settings.autoRefreshSec || settings.autoRefreshSec <= 0) return;
     const id = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        loadGitHubData(activeUsername, { bypassCache: true, silent: true });
+        loadWorkspaceData(activeUsername, settings.activeRepoSlug, {
+          bypassCache: true,
+          silent: true,
+        });
       }
     }, settings.autoRefreshSec * 1000);
     return () => window.clearInterval(id);
-  }, [settings.autoRefreshSec, activeUsername, loadGitHubData]);
+  }, [settings.autoRefreshSec, activeUsername, settings.activeRepoSlug, loadWorkspaceData]);
+
+  const handleSubmitTarget = useCallback(
+    (rawInput: string) => {
+      const parsed = parseGitHubTarget(rawInput);
+      if (parsed.kind === 'invalid') {
+        notify('Enter a valid GitHub repo URL, owner/repo slug, or username.', 'error');
+        return;
+      }
+      if (parsed.kind === 'repo') {
+        setSettings((prev) => ({
+          ...prev,
+          githubUsername: parsed.owner,
+          activeRepoSlug: parsed.slug,
+          savedRepos: [
+            parsed.slug,
+            ...prev.savedRepos.filter((s) => s.toLowerCase() !== parsed.slug.toLowerCase()),
+          ].slice(0, 8),
+        }));
+        setActiveSection('dashboard');
+        notify(`Loading repository ${parsed.slug}...`, 'success');
+      } else {
+        setSettings((prev) => ({
+          ...prev,
+          githubUsername: parsed.username,
+          activeRepoSlug: '',
+        }));
+        setActiveSection('dashboard');
+        notify(`Switched to GitHub account @${parsed.username}.`, 'success');
+      }
+    },
+    [notify],
+  );
+
+  const handleSelectRepoSlug = useCallback(
+    (slug: string) => {
+      handleSubmitTarget(slug);
+    },
+    [handleSubmitTarget],
+  );
+
+  const handleClearActiveRepo = useCallback(() => {
+    setSettings((prev) => ({ ...prev, activeRepoSlug: '' }));
+  }, []);
 
   const handleConnectOAuth = async () => {
     setOauthConnecting(true);
@@ -330,8 +508,11 @@ export default function App() {
   const handleClearCache = async () => {
     try {
       await fetch('/api/github/cache/clear', { method: 'POST', credentials: 'include' });
-      await loadGitHubData(activeUsername, { bypassCache: true, silent: true });
-      notify('Server cache cleared and data refreshed.', 'success');
+      await loadWorkspaceData(activeUsername, settings.activeRepoSlug, {
+        bypassCache: true,
+        silent: true,
+      });
+      notify('Cache cleared and data refreshed.', 'success');
     } catch {
       notify('Could not clear server cache.', 'error');
     }
@@ -363,6 +544,7 @@ export default function App() {
         onSelectSection={setActiveSection}
         user={profile}
         activeUsername={activeUsername}
+        activeRepoSlug={settings.activeRepoSlug}
         isOAuthConnected={authStatus.connected}
         repoCount={repos.length}
         mobileOpen={mobileMenuOpen}
@@ -391,6 +573,16 @@ export default function App() {
               <span className="text-slate-600 dark:text-slate-300 truncate">
                 {SECTION_LABELS[activeSection]}
               </span>
+              {settings.activeRepoSlug && (
+                <>
+                  <span className="hidden sm:inline text-slate-300 dark:text-slate-600" aria-hidden="true">
+                    /
+                  </span>
+                  <span className="hidden sm:inline font-mono text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {settings.activeRepoSlug}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -423,6 +615,16 @@ export default function App() {
               repos={repos}
               events={events}
               activeUsername={activeUsername}
+              activeRepo={activeRepo}
+              activeRepoSlug={settings.activeRepoSlug}
+              savedRepos={settings.savedRepos}
+              repoLanguages={repoLanguages}
+              repoCommits={repoCommits}
+              repoBranches={repoBranches}
+              repoReleases={repoReleases}
+              repoContributors={repoContributors}
+              fetchMode={settings.fetchMode}
+              fetchSource={fetchSource}
               isOAuthConnected={authStatus.connected}
               oauthConfigured={authStatus.oauthConfigured}
               loading={loadingData}
@@ -432,11 +634,19 @@ export default function App() {
               rateLimit={rateLimit}
               autoRefreshSec={settings.autoRefreshSec}
               isDark={isDark}
-              onChangeUsername={(u) => handleUpdateSettings({ githubUsername: u })}
+              onSubmitTarget={handleSubmitTarget}
+              onClearActiveRepo={handleClearActiveRepo}
+              onSelectRepoSlug={handleSelectRepoSlug}
               onConnectOAuth={handleConnectOAuth}
-              onRefresh={() => loadGitHubData(activeUsername, { bypassCache: true, silent: true })}
+              onRefresh={() =>
+                loadWorkspaceData(activeUsername, settings.activeRepoSlug, {
+                  bypassCache: true,
+                  silent: true,
+                })
+              }
               onSelectRepo={setSelectedRepo}
               onViewAllRepos={() => setActiveSection('repositories')}
+              onCopyText={copyText}
             />
           )}
 
@@ -462,6 +672,7 @@ export default function App() {
             <ToolsView
               repos={repos}
               activeUsername={activeUsername}
+              activeRepo={activeRepo}
               rateLimit={rateLimit}
               onCopyText={copyText}
               onNotify={notify}
@@ -478,6 +689,7 @@ export default function App() {
               repoMeta={repoMeta}
               blueprints={blueprints}
               onUpdateSettings={handleUpdateSettings}
+              onSubmitTarget={handleSubmitTarget}
               onConnectOAuth={handleConnectOAuth}
               onDisconnectOAuth={handleDisconnectOAuth}
               onClearCache={handleClearCache}
@@ -495,12 +707,16 @@ export default function App() {
         repo={selectedRepo}
         meta={selectedRepo ? repoMeta[selectedRepo.full_name] || {} : {}}
         deployDomainTemplate={settings.deployDomainTemplate}
+        fetchMode={settings.fetchMode}
+        activeRepoSlug={settings.activeRepoSlug}
         isOAuthConnected={authStatus.connected}
         onClose={() => setSelectedRepo(null)}
+        onSetActiveRepo={handleSelectRepoSlug}
         onSaveMeta={handleSaveMeta}
         onCopyText={copyText}
         onRepoUpdated={(updated) => {
           setRepos((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+          if (activeRepo?.id === updated.id) setActiveRepo(updated);
           setSelectedRepo(updated);
         }}
         onNotify={notify}
@@ -515,7 +731,7 @@ export default function App() {
         onClose={() => setNewRepoOpen(false)}
         onCreatedRemote={(created) => {
           setRepos((prev) => [created, ...prev]);
-          setSelectedRepo(created);
+          handleSelectRepoSlug(created.full_name);
         }}
         onSavedBlueprint={(bp) => setBlueprints((prev) => [bp, ...prev])}
         onNotify={notify}

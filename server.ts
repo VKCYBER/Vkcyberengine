@@ -408,7 +408,7 @@ app.get('/api/github/events/:username', async (req, res) => {
   }
 });
 
-app.get('/api/github/repo/:owner/:repo/commits', async (req, res) => {
+app.get('/api/github/repo/:owner/:repo', async (req, res) => {
   const owner = String(req.params['owner'] || '').trim();
   const repo = String(req.params['repo'] || '').trim();
   if (!USERNAME_RE.test(owner) || !isSafeRepoSegment(repo)) {
@@ -417,10 +417,171 @@ app.get('/api/github/repo/:owner/:repo/commits', async (req, res) => {
   }
   const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
   const token = getSessionToken(sid);
+  const bypassCache = req.query['refresh'] === '1';
   try {
     const result = await githubFetchJson(
-      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits?per_page=12`,
-      { token },
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+      { token, bypassCache },
+    );
+    res.status(result.status).json({
+      data: result.data,
+      rateLimit: result.rateLimit,
+      cached: result.cached,
+      fetchedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error('GitHub repo detail error:', err);
+    res.status(502).json({ error: 'Unable to reach GitHub API right now.' });
+  }
+});
+
+app.get('/api/github/repo/:owner/:repo/languages', async (req, res) => {
+  const owner = String(req.params['owner'] || '').trim();
+  const repo = String(req.params['repo'] || '').trim();
+  if (!USERNAME_RE.test(owner) || !isSafeRepoSegment(repo)) {
+    res.status(400).json({ error: 'Invalid repository identifier.' });
+    return;
+  }
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const token = getSessionToken(sid);
+  const bypassCache = req.query['refresh'] === '1';
+  try {
+    const result = await githubFetchJson(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/languages`,
+      { token, bypassCache },
+    );
+    res.status(result.status).json({ data: result.data, rateLimit: result.rateLimit, cached: result.cached });
+  } catch (err) {
+    console.error('GitHub languages error:', err);
+    res.status(502).json({ error: 'Unable to load repository languages.' });
+  }
+});
+
+app.get('/api/github/repo/:owner/:repo/branches', async (req, res) => {
+  const owner = String(req.params['owner'] || '').trim();
+  const repo = String(req.params['repo'] || '').trim();
+  if (!USERNAME_RE.test(owner) || !isSafeRepoSegment(repo)) {
+    res.status(400).json({ error: 'Invalid repository identifier.' });
+    return;
+  }
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const token = getSessionToken(sid);
+  const bypassCache = req.query['refresh'] === '1';
+  try {
+    const result = await githubFetchJson(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches?per_page=30`,
+      { token, bypassCache },
+    );
+    res.status(result.status).json({ data: result.data, rateLimit: result.rateLimit, cached: result.cached });
+  } catch (err) {
+    console.error('GitHub branches error:', err);
+    res.status(502).json({ error: 'Unable to load branches.' });
+  }
+});
+
+app.get('/api/github/repo/:owner/:repo/releases', async (req, res) => {
+  const owner = String(req.params['owner'] || '').trim();
+  const repo = String(req.params['repo'] || '').trim();
+  if (!USERNAME_RE.test(owner) || !isSafeRepoSegment(repo)) {
+    res.status(400).json({ error: 'Invalid repository identifier.' });
+    return;
+  }
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const token = getSessionToken(sid);
+  const bypassCache = req.query['refresh'] === '1';
+  try {
+    const result = await githubFetchJson(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases?per_page=10`,
+      { token, bypassCache },
+    );
+    res.status(result.status).json({ data: result.data, rateLimit: result.rateLimit, cached: result.cached });
+  } catch (err) {
+    console.error('GitHub releases error:', err);
+    res.status(502).json({ error: 'Unable to load releases.' });
+  }
+});
+
+app.get('/api/github/repo/:owner/:repo/contributors', async (req, res) => {
+  const owner = String(req.params['owner'] || '').trim();
+  const repo = String(req.params['repo'] || '').trim();
+  if (!USERNAME_RE.test(owner) || !isSafeRepoSegment(repo)) {
+    res.status(400).json({ error: 'Invalid repository identifier.' });
+    return;
+  }
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const token = getSessionToken(sid);
+  const bypassCache = req.query['refresh'] === '1';
+  try {
+    const result = await githubFetchJson(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contributors?per_page=12`,
+      { token, bypassCache },
+    );
+    res.status(result.status).json({ data: result.data, rateLimit: result.rateLimit, cached: result.cached });
+  } catch (err) {
+    console.error('GitHub contributors error:', err);
+    res.status(502).json({ error: 'Unable to load contributors.' });
+  }
+});
+
+app.get('/api/github/repo/:owner/:repo/contents', async (req, res) => {
+  const owner = String(req.params['owner'] || '').trim();
+  const repo = String(req.params['repo'] || '').trim();
+  if (!USERNAME_RE.test(owner) || !isSafeRepoSegment(repo)) {
+    res.status(400).json({ error: 'Invalid repository identifier.' });
+    return;
+  }
+  const rawPath = typeof req.query['path'] === 'string' ? req.query['path'].trim() : '';
+  const cleanedPath = rawPath.replace(/^\/+|\/+$/g, '');
+  if (
+    cleanedPath.includes('..') ||
+    cleanedPath.includes('\\') ||
+    (cleanedPath && !/^[a-zA-Z0-9._/@+ -]+$/.test(cleanedPath))
+  ) {
+    res.status(400).json({ error: 'Invalid repository file path.' });
+    return;
+  }
+  const ref = typeof req.query['ref'] === 'string' ? req.query['ref'].trim() : '';
+  if (ref && !/^[a-zA-Z0-9._/-]{1,120}$/.test(ref)) {
+    res.status(400).json({ error: 'Invalid branch or ref name.' });
+    return;
+  }
+  const encodedPath = cleanedPath
+    ? '/' + cleanedPath.split('/').map(encodeURIComponent).join('/')
+    : '';
+  const refQuery = ref ? `?ref=${encodeURIComponent(ref)}` : '';
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const token = getSessionToken(sid);
+  const bypassCache = req.query['refresh'] === '1';
+  try {
+    const result = await githubFetchJson(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents${encodedPath}${refQuery}`,
+      { token, bypassCache },
+    );
+    res.status(result.status).json({ data: result.data, rateLimit: result.rateLimit, cached: result.cached });
+  } catch (err) {
+    console.error('GitHub contents error:', err);
+    res.status(502).json({ error: 'Unable to load repository contents.' });
+  }
+});
+
+app.get('/api/github/repo/:owner/:repo/commits', async (req, res) => {
+  const owner = String(req.params['owner'] || '').trim();
+  const repo = String(req.params['repo'] || '').trim();
+  if (!USERNAME_RE.test(owner) || !isSafeRepoSegment(repo)) {
+    res.status(400).json({ error: 'Invalid repository identifier.' });
+    return;
+  }
+  const requestedPerPage = Number(req.query['per_page'] || 30);
+  const perPage = Number.isFinite(requestedPerPage)
+    ? Math.max(1, Math.min(100, Math.round(requestedPerPage)))
+    : 30;
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const token = getSessionToken(sid);
+  const bypassCache = req.query['refresh'] === '1';
+  try {
+    const result = await githubFetchJson(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits?per_page=${perPage}`,
+      { token, bypassCache },
     );
     res.status(result.status).json({
       data: result.data,
@@ -442,10 +603,11 @@ app.get('/api/github/repo/:owner/:repo/readme', async (req, res) => {
   }
   const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
   const token = getSessionToken(sid);
+  const bypassCache = req.query['refresh'] === '1';
   try {
     const result = await githubFetchJson(
       `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/readme`,
-      { token, accept: 'application/vnd.github.raw+json' },
+      { token, bypassCache, accept: 'application/vnd.github.raw+json' },
     );
     res.status(result.status).json({
       content: typeof result.data === 'string' ? result.data : null,

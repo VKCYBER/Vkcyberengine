@@ -108,11 +108,53 @@ export interface RepoBlueprint {
   createdAt: string;
 }
 
+export interface GitHubBranch {
+  name: string;
+  protected: boolean;
+  commit: { sha: string; url: string };
+}
+
+export interface GitHubRelease {
+  id: number;
+  tag_name: string;
+  name: string | null;
+  draft: boolean;
+  prerelease: boolean;
+  published_at: string | null;
+  html_url: string;
+  body: string | null;
+}
+
+export interface GitHubContributor {
+  id: number;
+  login: string;
+  avatar_url: string;
+  html_url: string;
+  contributions: number;
+}
+
+export interface GitHubContentItem {
+  name: string;
+  path: string;
+  sha: string;
+  size: number;
+  type: 'file' | 'dir' | 'symlink' | 'submodule';
+  html_url: string | null;
+  download_url: string | null;
+  content?: string;
+  encoding?: string;
+}
+
+export type FetchMode = 'direct' | 'proxy';
+
 export interface VKcyberSettings {
   theme: ThemeMode;
   density: TableDensity;
   defaultView: NavSection;
   githubUsername: string;
+  activeRepoSlug: string;
+  savedRepos: string[];
+  fetchMode: FetchMode;
   autoRefreshSec: number; // 0 = off, 30, 60, 300
   defaultBranch: string;
   defaultVisibility: 'public' | 'private';

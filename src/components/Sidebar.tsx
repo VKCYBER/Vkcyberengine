@@ -13,6 +13,7 @@ interface SidebarProps {
   onSelectSection: (section: NavSection) => void;
   user: GitHubUser | null;
   activeUsername: string;
+  activeRepoSlug: string;
   isOAuthConnected: boolean;
   repoCount: number;
   mobileOpen: boolean;
@@ -33,6 +34,7 @@ export function Sidebar({
   onSelectSection,
   user,
   activeUsername,
+  activeRepoSlug,
   isOAuthConnected,
   repoCount,
   mobileOpen,
@@ -127,10 +129,10 @@ export function Sidebar({
           />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-              {user?.name || activeUsername}
+              {activeRepoSlug ? activeRepoSlug.split('/')[1] : user?.name || activeUsername}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              @{user?.login || activeUsername} · {isOAuthConnected ? 'OAuth' : 'Public'}
+              {activeRepoSlug ? activeRepoSlug : `@${user?.login || activeUsername} · ${isOAuthConnected ? 'OAuth' : 'Public'}`}
             </p>
           </div>
         </button>
